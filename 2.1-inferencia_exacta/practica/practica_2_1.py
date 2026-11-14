@@ -71,13 +71,13 @@ def generar_datos(lower=-0.5, upper=0.5, N=N) -> Tuple[np.ndarray, np.ndarray, n
     return (X,Y,X_grilla,Y_grilla)
 
 
-'''
+
 X,Y,X_grilla,Y_grilla=generar_datos()
 
 plt.scatter(X,Y)
 plt.plot(X_grilla, Y_grilla)
 plt.show()
-'''
+
 
 # =============================================================================
 # SECCIÓN 2: MÁXIMA VEROSIMILITUD (OLS)
@@ -150,11 +150,11 @@ def extraer_verosimilitudes_OLS(modelos: List) -> np.ndarray:
         res.append(m.llf)
     return np.array(res)
 
-'''
-ml=np.exp(extraer_verosimilitudes_OLS(ajustar_modelos_OLS(X, Y)))
+
+model=np.exp(extraer_verosimilitudes_OLS(ajustar_modelos_OLS(X, Y)))
 grados = range(0,D)
-plt.bar(grados,ml)
-'''
+plt.bar(grados,model)
+
 
 # =============================================================================
 # SECCIÓN 3: PREDICCIÓN ONLINE
@@ -328,9 +328,52 @@ plt.xlabel("Grado del polinomio")
 plt.ylabel("P(modelo | datos)")
 plt.show()
 
+#Seccion 1.6
+
+X_grilla = X_grilla.reshape(-1, 1)
+
+medias=[]
+covarianzas=[]
+
+for grado in range(0,D):
+    m_N, S_N = ml.posterior(Y, phi(X, grado).to_numpy(), alpha=1e-3)
+    medias.append(m_N)
+    covarianzas.append(S_N)
+
+for grado in range(0,D):
+    Phi_grid = phi(X_grilla, grado).to_numpy()
+    y_curva = Phi_grid @ medias[grado]
+    plt.plot(X_grilla.ravel(), y_curva.ravel(), label=f"Modelo {grado}")
 
 
-ml.posterior(Y, phi(X, grado))
+#Trade-of precision vs flexibilidad. 1 y 2
+plt.plot(X_grilla.ravel(), np.sin(2*np.pi*X_grilla.ravel()), "k--", label="Función verdadera")
+plt.scatter(X.ravel(), Y.ravel(), color="black", s=10, label="Datos")
+plt.axvline(x=-0.23, color="gray", linestyle="--", linewidth=1)
+plt.ylim(-1.5, 1.5)
+plt.legend(ncol=2, fontsize=7)
+plt.show()
+
+#3
+
+Xn, Yn = X[:4], Y[:4]
+x_star = -0.23
+y_vals = np.linspace(-2.5, 0.5, 200)
+
+for grado in [0, 3, 9]:
+    Phi_star = phi(np.array([[x_star]]), grado).to_numpy()
+    dens = ml.predictive(
+        y_vals, Phi_star,
+        alpha=1e-3,
+        t_priori=Yn, Phi_priori=phi(Xn, grado).to_numpy(),
+    )
+    plt.plot(y_vals, dens, label=f"Grado {grado}")
+
+plt.xlabel("y | x = -0.23")
+plt.ylabel("P(y | x, Datos, Modelo)")
+plt.legend()
+plt.show()
+
 
 
 # =============================================================================
@@ -355,12 +398,17 @@ def ajustar_modelos_MAP(
 
     Returns:
         Lista de diccionarios con:
-        - "media": Coeficientes del posterior [h_0, h_1, ...]
+        - "media": Coeficientes del posterior [h_0, h_1, ...] -> LA MEDIA POSTERIOR D ELOS PESOS
         - "covarianza": Matriz de covarianza (incertidumbre en coeficientes)
         - "grado": Grado polinomial
     """
-    pass
-
+    modelos = []
+    for grado in range(0,D):
+        m_N, S_N = ml.posterior(Y, phi(X, grado).to_numpy(), alpha=ALPHA * alpha_factor)
+        modelos.append({"media": m_N, "covarianza": S_N, "grado": grado})  
+    
+    return modelos
+ajustar_modelos_MAP(X,Y)
 
 # =============================================================================
 # SECCIÓN 6: MODELOS CAUSALES ALTERNATIVOS (DATOS DE ALTURAS)
@@ -383,7 +431,20 @@ def construir_modelo_base(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
         PHI: Matriz de diseño, shape (N, 2) con columnas [1, altura_madre]
         Y: Vector de alturas observadas, shape (N, 1)
     """
-    pass
+    
+    X=df[["altura_madre"]].to_numpy()
+    unos = np.ones(len(df))
+    m_d = np.column_stack([unos, X])
+    Y = df[["altura"]].to_numpy()
+
+    return m_d, Y
+
+df= pd.read_csv('datos/alturas.csv')
+'''
+PHI, Y = construir_modelo_base(df)
+print(PHI.shape, Y.shape)   # (N, 2) y (N, 1)
+print(PHI[:3])              # primera columna de unos, segunda con alturas de madre
+'''
 
 
 def construir_modelo_biologico(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
@@ -403,7 +464,26 @@ def construir_modelo_biologico(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray
         PHI: Matriz de diseño, shape (N, 3) con columnas [1, altura_madre, I(sexo=F)]
         Y: Vector de alturas observadas, shape (N, 1)
     """
-    pass
+    altura_madre=df[['altura_madre']].to_numpy()
+    altura=df[['altura']].to_numpy()
+    unos = np.ones(len(df))
+
+    sexo=[]
+    
+    for s in df['sexo']:
+        if s == 'F':
+            sexo.append(1)
+        else:
+            sexo.append(0)
+    
+    sexo = np.array(sexo)
+    m_d=np.column_stack([unos, altura_madre, sexo])
+    
+    
+    #para los elegantes:
+    #(df['sexo']) == 'F').astype(int).to_numpy()
+    
+    return m_d, altura
 
 
 def construir_modelo_identitario(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
@@ -424,7 +504,25 @@ def construir_modelo_identitario(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarr
              [altura_madre, I_grupo_0, I_grupo_1, ..., I_grupo_{N//2 - 1}]
         Y: Vector de alturas observadas, shape (N, 1)
     """
-    pass
+    grupo = (df["id"] % 25).to_numpy()
+    
+    filas=[]
+    
+    for g in grupo:
+        fila=np.zeros(25)
+        fila[g] = 1
+        filas.append(fila)
+    
+    G=np.array(filas)
+    
+    altura=df[['altura']].to_numpy()
+    altura_madre=df[['altura_madre']].to_numpy()
+    m_d= np.column_stack([altura_madre, G])
+    
+    return m_d, altura
+    
+#PHI, Y = construir_modelo_identitario(df)    
+          
 
 
 def comparar_modelos_altura(df: pd.DataFrame) -> dict:
@@ -446,7 +544,42 @@ def comparar_modelos_altura(df: pd.DataFrame) -> dict:
         - "mejor_modelo": str, nombre del modelo con mayor log-evidencia
         - "posterior_modelos": dict con probabilidades posteriores normalizadas
     """
-    pass
+    phi_m0, Y_m0=construir_modelo_base(df)
+    phi_m1, Y_m1=construir_modelo_biologico(df)
+    phi_m2, Y_m2=construir_modelo_identitario(df)
+    
+    log_ev_m0 = float(ml.log_evidence(Y_m0, phi_m0).item())
+    log_ev_m1 = float(ml.log_evidence(Y_m1, phi_m1).item())
+    log_ev_m2 = float(ml.log_evidence(Y_m2, phi_m2).item())
+    
+    evidencias = {
+    "base": log_ev_m0,
+    "biologico": log_ev_m1,
+    "identitario": log_ev_m2,
+    }
+    m_m = max(evidencias, key=evidencias.get)
+    
+    log_ev = np.array(list(evidencias.values()))
+    log_ev = log_ev - log_ev.max()
+    scores = np.exp(log_ev)
+    posterior = scores / scores.sum()
+    
+    posterior_modelos = dict(zip(evidencias.keys(), posterior))
+    
+    res = {
+        'evidencia_base' : log_ev_m0,
+        'evidencia_biologico' : log_ev_m1,
+        'evidencia_identitario' : log_ev_m2,
+        'mejor_modelo' : m_m,
+        'posterior_modelos' :posterior_modelos
+        }
+    
+    return res
+
+res = comparar_modelos_altura(df)
+print(res)
+    
+    
 
 
 def calcular_media_geometrica(log_evidencia: float, n: int) -> float:
@@ -465,8 +598,11 @@ def calcular_media_geometrica(log_evidencia: float, n: int) -> float:
     Returns:
         Media geométrica de la evidencia por dato (escalar positivo)
     """
-    pass
+    return np.exp(log_evidencia / n)
 
+mg_base = calcular_media_geometrica(res["evidencia_base"], len(df))
+mg_bio = calcular_media_geometrica(res["evidencia_biologico"], len(df))
+mg_ident = calcular_media_geometrica(res["evidencia_identitario"], len(df))
 
 # =============================================================================
 # EJECUCIÓN PRINCIPAL
